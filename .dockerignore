@@ -1,0 +1,5 @@
+.git
+.idea
+config.toml
+go_ddns
+*.exe

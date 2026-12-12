@@ -14,15 +14,23 @@
 8. 只接受 utf-8 编码，参数 host 长度不超过 16,ipv6 不超过 39
 9. 缓存以 host 为键名，存入前检查 ip4 和 ip6 内容和缓存的是否不同，有变化才存入，如果变化的是 ipv6，调用阿里云修改域名解析
 10. 修改解析前从配置文件读取相应 host 的配置，没有则不更新
-11. 配置文件使用 toml,保存有 AccessKey ID 和 AccessKey Secret，对应域名，支持多个域名和多个 ali 帐号
+11. 配置文件使用 toml，支持多个 ali 帐号和多个域名：账号凭据在 `[accounts]` 表中定义（含 `RootDomain` 根域名），`[aliyun.<host>]` 条目通过 `Account` 字段引用账号，`Domains` 直接写完整域名（如 `www.example.com`，与根域名相同表示根记录），详见 config.sample.toml
+12. 凭据（AccessKeyID/AccessKeySecret/Password）支持加密存储：配置中直接写明文即可，服务启动加载时自动加密为 `enc:<随机标记>|<密文>` 格式写回配置文件，运行时解密到内存使用；文件里不再出现明文凭据。加密使用程序内置密钥派生的 AES-256-GCM，只拿到配置文件（没有二进制）无法解密；密文损坏或二进制不匹配时启动失败并报错。管理员密码仍为 bcrypt 单向哈希，不参与加密
 
 ## 编译为 linux64 位名为 go_ddns
 
 ```
-GOOS=linux GOARCH=amd64 go build -o go_ddns main.go
+GOOS=linux GOARCH=amd64 go build -o go_ddns .
 ```
 
+本地开发验证：`go build ./...`、`go vet ./...`、`go test ./...`
+
+版本号在 `version.go` 中维护（格式 `<语义版本>-<发布日期 YYYYMMDD>`），每次发布前手动更新；程序启动时会在日志最前面打印版本号（配置加载失败时也能看到）。
+
 ## Dockerfile
+
+镜像为多阶段构建：编译在容器内完成，无需预先编译二进制或准备 config.toml。
+配置含 AccessKey 等敏感信息，不再打包进镜像，建议运行时挂载（见下方映射用法示例）；不挂载时首次启动会在容器内自动生成默认空配置（容器删除后丢失）。
 
 ### 生成并导出镜象
 

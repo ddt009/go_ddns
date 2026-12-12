@@ -1,16 +1,14 @@
-# 使用官方的Alpine Linux镜像作为基础镜像
+# 构建阶段：容器内编译，无需手动预编译二进制
+FROM golang:1.24-alpine AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 GOOS=linux go build -o go_ddns .
+
+# 运行阶段：配置不再打包进镜像（含 AccessKey 等敏感信息），运行时挂载
 FROM alpine:latest
-
-# 设置工作目录
 WORKDIR /app
-
-# 将编译好的可执行文件复制到容器中
-COPY go_ddns /app
-# 复制配置文件
-COPY config.toml /app
-
-# 暴露容器的8080端口
+COPY --from=build /src/go_ddns /app/go_ddns
 EXPOSE 8080
-
-# 启动程序
 CMD ["./go_ddns"]

@@ -1,10 +1,38 @@
+# 管理员密码（bcrypt 加密存储，无需手动填写）
+# 为空时，首次通过 POST /list 提交的密码将成为管理员密码，并自动写回本文件
+# 注意：服务端写回配置时由 toml.Marshal 重新生成，本文件中的注释会丢失
 password = ""
+
+# 路由前缀：如 "/ddns/" 时路由为 /ddns/ 和 /ddns/list；留空表示 /（零配置可用）
+# 环境变量 BASE_PATH 非空时会覆盖此项
 base_path = ""
+
+# 不在 [aliyun] 中配置的 host 的缓存条数上限；[aliyun] 中的 host 不受此限制
 max_count = 99
+
+# 凭据加密说明：AccessKeyID/AccessKeySecret/Password 可以直接写明文，
+# 服务启动加载配置时会自动加密为 enc:<随机标记>|<密文> 格式并写回本文件
+# （注释会因此丢失）；之后文件里只存密文，程序启动时解密到内存使用。
+# 密文由程序内置密钥派生，只拿到配置文件（没有二进制）无法解密。
+# 已解不开的密文（文件损坏/二进制不匹配）会导致启动失败并给出明确错误。
+
+# 共享阿里云账号定义：一个账号可被多个 host 引用，凭据只填一次
+[accounts]
+  [accounts.main]
+    # 明文凭据：首次启动自动升级加密；也可直接粘贴 enc: 开头的密文
+    AccessKeyID = "你的AccessKeyID"
+    AccessKeySecret = "你的AccessKeySecret"
+    Region = "cn-hangzhou"
+    # 根域名：Domains 中的条目必须是该域名或其子域名
+    RootDomain = "example.com"
+
+# host 配置：map 的 key 是客户端上报的 host（POST / 的 host 字段）
 [aliyun]
   [aliyun.mac2015]
-    AccessKeyID = "AccessKeyID"
-    AccessKeySecret = "AccessKeySecret"
-    Region = "cn-hangzhou"
-    Domains = ["test:sample.com"]
+    # 必填：引用上面 [accounts] 中定义的账号名；缺失或账号不存在时记日志并跳过更新
+    Account = "main"
+    # 完整域名写法：子域名如 www.example.com；写成根域名本身（example.com）表示更新根记录（RR=@）
+    # 可配多条，每条都会更新；大小写不敏感
+    Domains = ["www.example.com", "nas.example.com"]
+    # 更新授权密码，与 POST / 的 p 字段比较，一致才执行 DNS 更新；同样支持明文/自动加密
     Password = "node-password"

@@ -4,10 +4,12 @@ go 1.24.0
 
 require golang.org/x/crypto v0.34.0
 
-require github.com/BurntSushi/toml v1.4.0
+require (
+	github.com/BurntSushi/toml v1.4.0
+	github.com/aliyun/alibaba-cloud-sdk-go v1.63.88
+)
 
 require (
-	github.com/aliyun/alibaba-cloud-sdk-go v1.63.88 // indirect
 	github.com/jmespath/go-jmespath v0.4.0 // indirect
 	github.com/json-iterator/go v1.1.12 // indirect
 	github.com/modern-go/concurrent v0.0.0-20180306012644-bacd9c7ef1dd // indirect

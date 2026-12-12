@@ -6,6 +6,8 @@ set REPORT_URL=https://example.com/
 set HOST_NAME=YOUR-HOST-NAME
 set CACHE_FILE=%temp%\.ipv6
 set PASSWORD="YOUR-PASSWORD"
+rem 调试开关：1=只打印上报命令不执行，0=实际执行上报（参考reportv6.sh的DEBUG）
+set DEBUG=0
 
 SETLOCAL ENABLEDELAYEDEXPANSION
 set firstIPv6=0
@@ -25,11 +27,15 @@ if not exist !CACHE_FILE! (
 set /p ipv6=<!CACHE_FILE!
 rem 移除可能存在的双引号
 set ipv6=!ipv6:"=!
+if "!DEBUG!"=="1" echo IPv6: !firstIPv6!
 
 if "!firstIPv6!" neq "!ipv6!" (
     echo !firstIPv6!>!CACHE_FILE!
-    rem curl -X POST "!REPORT_URL!" -H "Content-Type: application/json" -d "{ \"host\":\"!HOST_NAME!\",\"ipv6\":\"!firstIPv6!\",\"p\":\"!PASSWORD!\" }"
-    echo curl -X POST "!REPORT_URL!" -H "Content-Type: application/json" -d "{ \"host\":\"!HOST_NAME!\",\"ipv6\":\"!firstIPv6!\",\"p\":\"!PASSWORD!\" }"
+    if "!DEBUG!"=="1" (
+        echo [DEBUG] curl -X POST "!REPORT_URL!" -H "Content-Type: application/json" -d "{ \"host\":\"!HOST_NAME!\",\"ipv6\":\"!firstIPv6!\",\"p\":\"!PASSWORD!\" }"
+    ) else (
+        curl -X POST "!REPORT_URL!" -H "Content-Type: application/json" -d "{ \"host\":\"!HOST_NAME!\",\"ipv6\":\"!firstIPv6!\",\"p\":\"!PASSWORD!\" }"
+    )
     goto end
 rem ) else (
 rem    echo skip

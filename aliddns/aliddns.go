@@ -62,7 +62,12 @@ func (dm *DNSManager) ManageSubDomain(domainName, subDomain, recordType, recordV
 // checkSubDomain 检查子域名是否存在
 func (dm *DNSManager) checkSubDomain(domainName, subDomain, recordType string) (string, string, error) {
 	request := alidns.CreateDescribeSubDomainRecordsRequest()
-	request.SubDomain = fmt.Sprintf("%s.%s", subDomain, domainName)
+	// 根域名记录的 RR 为 "@"，查询时应使用裸域名；"@.example.com" 不是合法查询
+	query := domainName
+	if subDomain != "@" {
+		query = fmt.Sprintf("%s.%s", subDomain, domainName)
+	}
+	request.SubDomain = query
 	request.Type = recordType
 
 	response, err := dm.client.DescribeSubDomainRecords(request)
