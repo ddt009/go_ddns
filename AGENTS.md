@@ -9,7 +9,7 @@
 - `config.go` — `Config`/`Account`/`Node` 结构、`loadConfig`/`saveConfig`（路径参数化；加载时解密凭据、保存时加密凭据）、`splitDomainEntry`（域名条目 → 阿里云 DomainName/RR 对）、`resolveAccount`（点号路径账号引用解析）
 - `secret.go` — 凭据加解密：内置串 + 随机标记 SHA-256 派生 AES-256-GCM 密钥，密文格式 `enc:<标记>|<base64url(nonce‖密文)>`；`encryptSecret`/`decryptSecret`/`isEncryptedSecret`
 - `cache.go` — `Record` 与带锁的 TTL 内存缓存（`Cache`），TTL/长度限制常量在此
-- `server.go` — `Server` 结构体（封装配置/缓存/basePath/锁）+ 全部 HTTP handler；DNS 更新抽象为 `DNSUpdater` 接口，通过 `ManagerFactory` 注入（生产用 `aliyunManagerFactory`，测试用 fake）
+- `server.go` — `Server` 结构体（封装配置/缓存/basePath/锁）+ 全部 HTTP handler；DNS 更新抽象为 `DNSUpdater` 接口，通过 `ManagerFactory` 注入（生产用 `aliyunManagerFactory`，测试用 fake）；`publicIPv4` 判断探测到的 IPv4 是否可登记（排除私网/环回/链路本地/未指定/组播/CGNAT 100.64.0.0/10）
 - `aliddns/` — 阿里云 alidns SDK 封装，`*DNSManager` 直接满足 `DNSUpdater`；`checkSubDomain` 对根记录（RR=`@`）特判为按裸域名查询（`@.example.com` 不是合法查询）
 - 单元测试均在 `package main`（`*_test.go`），不依赖网络
 
@@ -43,8 +43,10 @@
 - 配置为新格式（**不兼容旧的冒号格式、内联凭据写法和旧的扁平 `[accounts.<name>]`/`[aliyun.<host>]`**）：
   - `[accounts.<provider>.<name>]` 定义凭据 + `RootDomain`（根域名，必填），按 DNS 服务商分层；目前只实现了 `aliyun`（`aliyunProvider` 常量），其他 provider 的引用记 error 日志、不缓存不更新（留扩展点）
   - `[nodes.<host>]` 用 `Account = "<provider>.<name>"` 引用（必填），点号路径按**第一个点号**拆分 provider 和账号名（`resolveAccount`）
-  - `Domains` 条目写**完整域名**（`splitDomainEntry` 解析）：`www.example.com` → RR=`www`；`a.b.example.com` → RR=`a.b`（多级）；等于 `RootDomain` 本身 → RR=`@`（根记录）；大小写不敏感
+  - 域名分两个列表：`DomainsV6` → 每个条目更新 AAAA（值 = 上报的 IPv6）；`DomainsV4` → 每个条目更新 A（值 = 服务端探测的客户端 IPv4，`getClientIP`：XFF→X-Real-IP→RemoteAddr）。旧的单一 `Domains` 字段已移除，配置里再出现 `Domains` 键会**启动报错**（`loadConfig` 用 `toml.Decode` 检查未识别 key，避免静默不更新）
+  - 域名条目写**完整域名**（`splitDomainEntry` 解析）：`www.example.com` → RR=`www`；`a.b.example.com` → RR=`a.b`（多级）；等于 `RootDomain` 本身 → RR=`@`（根记录）；大小写不敏感
   - 域名条目不属于 `RootDomain`：记 error 日志跳过，**host 照常缓存**（与 DNS 调用失败语义一致）
+  - `DomainsV4` 存在但探测到的 IPv4 不是可用公网地址（`publicIPv4` 为 false：私网/环回/链路本地/未指定/组播/CGNAT/IPv6/空）：记日志跳过 A 更新，**host 照常缓存、AAAA 照常**；后续上报拿到可用 IPv4 会重新触发
   - `Account` 缺失或引用了 `[accounts]` 中不存在的账号：记 error 日志，**不缓存、不更新**（故意的：缓存后"无变化"短路会永远阻断后续触发，修好配置后下次上报仍能重新触发）
 - 配置示例见 `config.sample.toml`（带中文注释）
 

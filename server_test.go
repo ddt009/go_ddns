@@ -107,6 +107,25 @@ func postForm(t *testing.T, srv *Server, path string, values url.Values) *httpte
 	return rec
 }
 
+// postJSONWithRemote is postJSON with control over the connection's remote
+// address and X-Forwarded-For header (which drive the detected client IPv4).
+// httptest.NewRequest defaults RemoteAddr to 192.0.2.1:1234 — a documentation
+// address that publicIPv4 treats as usable, convenient for A-record tests.
+func postJSONWithRemote(t *testing.T, srv *Server, body, remoteAddr, xff string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, srv.BasePath(), strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	if remoteAddr != "" {
+		req.RemoteAddr = remoteAddr
+	}
+	if xff != "" {
+		req.Header.Set("X-Forwarded-For", xff)
+	}
+	rec := httptest.NewRecorder()
+	newMux(srv).ServeHTTP(rec, req)
+	return rec
+}
+
 func TestNormalizeBasePath(t *testing.T) {
 	cases := map[string]string{
 		"":       "/",
@@ -247,9 +266,9 @@ func TestHandlePostNodeUpdatesDNS(t *testing.T) {
 		},
 		Nodes: map[string]Node{
 			"myhost": {
-				Account:  "aliyun.main",
-				Domains:  []string{"www.example.com", "api.example.com"},
-				Password: "secret123",
+				Account:   "aliyun.main",
+				DomainsV6: []string{"www.example.com", "api.example.com"},
+				Password:  "secret123",
 			},
 		},
 		MaxCount: 10,
@@ -313,7 +332,7 @@ func TestHandlePostSharedAccount(t *testing.T) {
 			},
 		},
 		Nodes: map[string]Node{
-			"host1": {Account: "aliyun.main", Domains: []string{"www.example.com"}, Password: "p"},
+			"host1": {Account: "aliyun.main", DomainsV6: []string{"www.example.com"}, Password: "p"},
 		},
 		MaxCount: 10,
 	}
@@ -331,7 +350,7 @@ func TestHandlePostSharedAccount(t *testing.T) {
 	}
 }
 
-// TestHandlePostRootRecord verifies that a Domains entry equal to the
+// TestHandlePostRootRecord verifies that a DomainsV6 entry equal to the
 // account's RootDomain updates the root record (RR "@").
 func TestHandlePostRootRecord(t *testing.T) {
 	cfg := Config{
@@ -341,7 +360,7 @@ func TestHandlePostRootRecord(t *testing.T) {
 			},
 		},
 		Nodes: map[string]Node{
-			"host1": {Account: "aliyun.main", Domains: []string{"example.com"}, Password: "p"},
+			"host1": {Account: "aliyun.main", DomainsV6: []string{"example.com"}, Password: "p"},
 		},
 		MaxCount: 10,
 	}
@@ -365,7 +384,7 @@ func TestHandlePostNoAccountReference(t *testing.T) {
 			},
 		},
 		Nodes: map[string]Node{
-			"host1": {Domains: []string{"www.example.com"}, Password: "p"}, // Account missing
+			"host1": {DomainsV6: []string{"www.example.com"}, Password: "p"}, // Account missing
 		},
 		MaxCount: 10,
 	}
@@ -383,7 +402,7 @@ func TestHandlePostMissingAccountReference(t *testing.T) {
 	cfg := Config{
 		Accounts: map[string]map[string]Account{},
 		Nodes: map[string]Node{
-			"host1": {Account: "ghost", Domains: []string{"www.example.com"}, Password: "p"},
+			"host1": {Account: "ghost", DomainsV6: []string{"www.example.com"}, Password: "p"},
 		},
 		MaxCount: 10,
 	}
@@ -407,7 +426,7 @@ func TestHandlePostUnsupportedProvider(t *testing.T) {
 			},
 		},
 		Nodes: map[string]Node{
-			"host1": {Account: "dnspod.main", Domains: []string{"www.example.com"}, Password: "p"},
+			"host1": {Account: "dnspod.main", DomainsV6: []string{"www.example.com"}, Password: "p"},
 		},
 		MaxCount: 10,
 	}
@@ -429,7 +448,7 @@ func TestHandlePostDomainOutsideRootDomain(t *testing.T) {
 			},
 		},
 		Nodes: map[string]Node{
-			"myhost": {Account: "aliyun.main", Domains: []string{"www.other.com"}, Password: "p"},
+			"myhost": {Account: "aliyun.main", DomainsV6: []string{"www.other.com"}, Password: "p"},
 		},
 		MaxCount: 10,
 	}
@@ -440,6 +459,142 @@ func TestHandlePostDomainOutsideRootDomain(t *testing.T) {
 
 	if _, ok := srv.cache.Get("myhost"); !ok {
 		t.Error("expected host to be cached even with a domain outside the root domain")
+	}
+}
+
+// TestHandlePostARecordsWithPublicIPv4 verifies that DomainsV4 entries are
+// updated with the server-detected client IPv4 (httptest default RemoteAddr
+// 192.0.2.1), alongside the AAAA update from DomainsV6.
+func TestHandlePostARecordsWithPublicIPv4(t *testing.T) {
+	cfg := Config{
+		Accounts: map[string]map[string]Account{
+			"aliyun": {
+				"main": {AccessKeyID: "id", AccessKeySecret: "sec", Region: "cn-hangzhou", RootDomain: "example.com"},
+			},
+		},
+		Nodes: map[string]Node{
+			"myhost": {
+				Account:   "aliyun.main",
+				DomainsV6: []string{"www.example.com"},
+				DomainsV4: []string{"www.example.com", "nas.example.com"},
+				Password:  "p",
+			},
+		},
+		MaxCount: 10,
+	}
+	srv, fm := newTestServer(t, cfg, "")
+
+	postJSON(t, srv, `{"host":"myhost","ipv6":"2001:db8::1","p":"p"}`)
+	waitForCalls(t, fm, 3)
+
+	got := map[manageCall]bool{}
+	for _, c := range fm.snapshot() {
+		got[c] = true
+	}
+	for _, want := range []manageCall{
+		{domainName: "example.com", subDomain: "www", recordType: "AAAA", recordValue: "2001:db8::1"},
+		{domainName: "example.com", subDomain: "www", recordType: "A", recordValue: "192.0.2.1"},
+		{domainName: "example.com", subDomain: "nas", recordType: "A", recordValue: "192.0.2.1"},
+	} {
+		if !got[want] {
+			t.Errorf("missing DNS call %+v in %v", want, fm.snapshot())
+		}
+	}
+}
+
+// TestHandlePostPrivateIPv4SkipsA verifies that A-record updates are skipped
+// (with the host still cached) when the detected IPv4 is not publicly usable.
+func TestHandlePostPrivateIPv4SkipsA(t *testing.T) {
+	cfg := Config{
+		Accounts: map[string]map[string]Account{
+			"aliyun": {
+				"main": {AccessKeyID: "id", AccessKeySecret: "sec", Region: "cn-hangzhou", RootDomain: "example.com"},
+			},
+		},
+		Nodes: map[string]Node{
+			"myhost": {
+				Account:   "aliyun.main",
+				DomainsV6: []string{"www.example.com"},
+				DomainsV4: []string{"www.example.com"},
+				Password:  "p",
+			},
+		},
+		MaxCount: 10,
+	}
+	srv, fm := newTestServer(t, cfg, "")
+
+	// X-Forwarded-For wins over RemoteAddr: simulate a private client IP.
+	postJSONWithRemote(t, srv, `{"host":"myhost","ipv6":"2001:db8::1","p":"p"}`, "192.0.2.1:1234", "192.168.1.5")
+	waitNoCalls(t, fm, 1) // only the AAAA call, no A call
+
+	calls := fm.snapshot()
+	if len(calls) != 1 || calls[0].recordType != "AAAA" {
+		t.Errorf("expected exactly one AAAA call, got %v", calls)
+	}
+	if _, ok := srv.cache.Get("myhost"); !ok {
+		t.Error("expected host to be cached even when the A update is skipped")
+	}
+}
+
+// TestHandlePostIPv4OnlyChangeTriggersUpdate verifies the change detection is
+// an AND: a report with the same IPv6 but a different IPv4 still re-triggers
+// the DNS updates.
+func TestHandlePostIPv4OnlyChangeTriggersUpdate(t *testing.T) {
+	cfg := Config{
+		Accounts: map[string]map[string]Account{
+			"aliyun": {
+				"main": {AccessKeyID: "id", AccessKeySecret: "sec", Region: "cn-hangzhou", RootDomain: "example.com"},
+			},
+		},
+		Nodes: map[string]Node{
+			"myhost": {Account: "aliyun.main", DomainsV6: []string{"www.example.com"}, DomainsV4: []string{"www.example.com"}, Password: "p"},
+		},
+		MaxCount: 10,
+	}
+	srv, fm := newTestServer(t, cfg, "")
+
+	// First report: default RemoteAddr → IPv4 192.0.2.1 → AAAA + A.
+	postJSON(t, srv, `{"host":"myhost","ipv6":"2001:db8::1","p":"p"}`)
+	waitForCalls(t, fm, 2)
+
+	// Same IPv6, different IPv4 (via X-Forwarded-For): must re-trigger both.
+	postJSONWithRemote(t, srv, `{"host":"myhost","ipv6":"2001:db8::1","p":"p"}`, "192.0.2.1:1234", "203.0.113.9")
+	waitForCalls(t, fm, 4)
+
+	got := map[manageCall]bool{}
+	for _, c := range fm.snapshot() {
+		got[c] = true
+	}
+	if !got[manageCall{domainName: "example.com", subDomain: "www", recordType: "A", recordValue: "203.0.113.9"}] {
+		t.Errorf("expected A record updated to the new IPv4, calls = %v", fm.snapshot())
+	}
+}
+
+func TestPublicIPv4(t *testing.T) {
+	cases := []struct {
+		ip   string
+		want bool
+	}{
+		{"8.8.8.8", true},
+		{"203.0.113.9", true},
+		{"100.128.0.1", true},      // just outside carrier-grade NAT
+		{"127.0.0.1", false},       // loopback
+		{"10.0.0.1", false},        // private (RFC 1918)
+		{"172.16.5.5", false},      // private (RFC 1918)
+		{"192.168.1.1", false},     // private (RFC 1918)
+		{"169.254.1.1", false},     // link-local
+		{"0.0.0.0", false},         // unspecified
+		{"224.0.0.1", false},       // multicast
+		{"100.64.1.1", false},      // carrier-grade NAT (RFC 6598)
+		{"100.127.255.255", false}, // carrier-grade NAT upper bound
+		{"2001:db8::1", false},     // IPv6, not IPv4
+		{"", false},
+		{"garbage", false},
+	}
+	for _, tc := range cases {
+		if got := publicIPv4(tc.ip); got != tc.want {
+			t.Errorf("publicIPv4(%q) = %v, want %v", tc.ip, got, tc.want)
+		}
 	}
 }
 

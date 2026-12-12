@@ -34,8 +34,14 @@ max_count = 99
     # （如 "aliyun.main"，按第一个点号拆分）；缺失、账号不存在或服务商
     # 暂不支持时记日志并跳过更新
     Account = "aliyun.main"
-    # 完整域名写法：子域名如 www.example.com；写成根域名本身（example.com）表示更新根记录（RR=@）
-    # 可配多条，每条都会更新；大小写不敏感
-    Domains = ["www.example.com", "nas.example.com"]
+    # AAAA 记录（IPv6）：完整域名写法，子域名如 www.example.com；
+    # 写成根域名本身（example.com）表示更新根记录（RR=@）。
+    # 可配多条，每条都会更新；大小写不敏感。记录值 = 上报的 IPv6
+    DomainsV6 = ["www.example.com", "nas.example.com"]
+    # A 记录（IPv4）：写法同上，记录值 = 服务端探测到的客户端 IPv4
+    # （依次取 X-Forwarded-For / X-Real-IP / RemoteAddr）。
+    # 探测到的地址不是可用公网 IPv4（私网/环回/链路本地/CGNAT 等）时
+    # 记日志跳过，不影响 AAAA 更新。不需要 A 记录时删掉或留空即可
+    DomainsV4 = ["www.example.com"]
     # 更新授权密码，与 POST / 的 p 字段比较，一致才执行 DNS 更新；同样支持明文/自动加密
     Password = "node-password"

@@ -34,14 +34,15 @@ func TestConfigSaveLoadRoundTrip(t *testing.T) {
 		},
 		Nodes: map[string]Node{
 			"host1": {
-				Account:  "aliyun.main",
-				Domains:  []string{"www.example.com"},
-				Password: "p",
+				Account:   "aliyun.main",
+				DomainsV6: []string{"www.example.com"},
+				DomainsV4: []string{"nas.example.com"},
+				Password:  "p",
 			},
 			"host2": {
-				Account:  "aliyun.other",
-				Domains:  []string{"nas.example.org", "example.org"},
-				Password: "p2",
+				Account:   "aliyun.other",
+				DomainsV6: []string{"nas.example.org", "example.org"},
+				Password:  "p2",
 			},
 		},
 		BasePath: "/ddns/",
@@ -79,8 +80,11 @@ func TestConfigSaveLoadRoundTrip(t *testing.T) {
 	if h.Account != "aliyun.main" || h.Password != "p" {
 		t.Errorf("unexpected Node: %+v", h)
 	}
-	if len(h.Domains) != 1 || h.Domains[0] != "www.example.com" {
-		t.Errorf("unexpected Domains: %v", h.Domains)
+	if len(h.DomainsV6) != 1 || h.DomainsV6[0] != "www.example.com" {
+		t.Errorf("unexpected DomainsV6: %v", h.DomainsV6)
+	}
+	if len(h.DomainsV4) != 1 || h.DomainsV4[0] != "nas.example.com" {
+		t.Errorf("unexpected DomainsV4: %v", h.DomainsV4)
 	}
 	h2, ok := out.Nodes["host2"]
 	if !ok {
@@ -89,8 +93,11 @@ func TestConfigSaveLoadRoundTrip(t *testing.T) {
 	if h2.Account != "aliyun.other" || h2.Password != "p2" {
 		t.Errorf("unexpected Node: %+v", h2)
 	}
-	if len(h2.Domains) != 2 || h2.Domains[0] != "nas.example.org" || h2.Domains[1] != "example.org" {
-		t.Errorf("unexpected Domains: %v", h2.Domains)
+	if len(h2.DomainsV6) != 2 || h2.DomainsV6[0] != "nas.example.org" || h2.DomainsV6[1] != "example.org" {
+		t.Errorf("unexpected DomainsV6: %v", h2.DomainsV6)
+	}
+	if len(h2.DomainsV4) != 0 {
+		t.Errorf("unexpected DomainsV4: %v", h2.DomainsV4)
 	}
 }
 
@@ -137,6 +144,31 @@ func TestLoadConfigInvalidToml(t *testing.T) {
 	}
 }
 
+// TestLoadConfigRejectsRemovedDomainsField verifies that configs still using
+// the removed "Domains" field fail loudly instead of silently doing nothing.
+func TestLoadConfigRejectsRemovedDomainsField(t *testing.T) {
+	content := `max_count = 99
+
+[nodes]
+  [nodes.host1]
+    Account = "aliyun.main"
+    Domains = ["www.example.com"]
+    Password = "p"
+`
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := loadConfig(path)
+	if err == nil {
+		t.Fatal("expected error for removed Domains field")
+	}
+	if !strings.Contains(err.Error(), "Domains") {
+		t.Errorf("error should mention the removed field, got: %v", err)
+	}
+}
+
 // plaintextConfig 构造带明文凭据的配置内容（模拟用户手写的配置）。
 const plaintextConfig = `password = ""
 base_path = ""
@@ -152,7 +184,7 @@ max_count = 99
 [nodes]
   [nodes.host1]
     Account = "aliyun.main"
-    Domains = ["www.example.com"]
+    DomainsV6 = ["www.example.com"]
     Password = "node-pass"
 `
 
@@ -217,7 +249,7 @@ func TestSaveConfigEncryptsCredentials(t *testing.T) {
 			},
 		},
 		Nodes: map[string]Node{
-			"host1": {Account: "aliyun.main", Domains: []string{"www.example.com"}, Password: "p"},
+			"host1": {Account: "aliyun.main", DomainsV6: []string{"www.example.com"}, Password: "p"},
 		},
 		BasePath: "/ddns/",
 		MaxCount: 99,

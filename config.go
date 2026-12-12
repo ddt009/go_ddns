@@ -17,7 +17,7 @@ type Account struct {
 	AccessKeySecret string `toml:"AccessKeySecret"`
 	Region          string `toml:"Region"`
 	// RootDomain is the account's root domain (e.g. "example.com").
-	// Domains entries are resolved against it; see splitDomainEntry.
+	// DomainsV6/DomainsV4 entries are resolved against it; see splitDomainEntry.
 	RootDomain string `toml:"RootDomain"`
 }
 
@@ -27,9 +27,15 @@ type Node struct {
 	// Account references an account in Config.Accounts using a dotted
 	// "provider.name" path (e.g. "aliyun.main"); required.
 	Account string `toml:"Account"`
-	// Domains lists full hostnames to update, e.g. "www.example.com".
-	// An entry equal to the account's RootDomain updates the root record (@).
-	Domains []string `toml:"Domains"`
+	// DomainsV6 lists full hostnames whose AAAA records are updated with
+	// the reported IPv6 address, e.g. "www.example.com". An entry equal to
+	// the account's RootDomain updates the root record (@).
+	DomainsV6 []string `toml:"DomainsV6"`
+	// DomainsV4 lists full hostnames whose A records are updated with the
+	// server-detected client IPv4 (X-Forwarded-For → X-Real-IP →
+	// RemoteAddr). Same entry rules as DomainsV6; skipped (with a log)
+	// when the detected IPv4 is not a usable public address.
+	DomainsV4 []string `toml:"DomainsV4"`
 	// Password authorizes DNS updates: compared (constant-time) against the
 	// POST "p" field. Stored encrypted in the config file, decrypted to
 	// plaintext at load time (see secret.go).
@@ -40,9 +46,9 @@ type Node struct {
 // Account references with any other provider are rejected at report time.
 const aliyunProvider = "aliyun"
 
-// splitDomainEntry splits a Domains entry (a full hostname) into the Aliyun
-// API's (domainName, RR) pair. The entry must equal rootDomain (yielding the
-// root record, RR "@") or be a subdomain of it; comparison is
+// splitDomainEntry splits a DomainsV6/DomainsV4 entry (a full hostname) into
+// the Aliyun API's (domainName, RR) pair. The entry must equal rootDomain
+// (yielding the root record, RR "@") or be a subdomain of it; comparison is
 // case-insensitive and surrounding whitespace is trimmed. ok is false when
 // rootDomain is empty or the entry does not belong to it.
 func splitDomainEntry(entry, rootDomain string) (domainName, rr string, ok bool) {
@@ -115,8 +121,17 @@ func loadConfig(path string) (Config, error) {
 		return Config{}, err
 	}
 	var cfg Config
-	if err := toml.Unmarshal(data, &cfg); err != nil {
+	md, err := toml.Decode(string(data), &cfg)
+	if err != nil {
 		return Config{}, err
+	}
+	// The old "Domains" field was split into DomainsV6/DomainsV4. Detect its
+	// presence (inside [nodes.*] or anywhere else) and fail loudly instead of
+	// silently performing no DNS updates at all.
+	for _, k := range md.Keys() {
+		if len(k) > 0 && k[len(k)-1] == "Domains" {
+			return Config{}, fmt.Errorf("config uses the removed \"Domains\" field (at %s); split it into DomainsV6 (AAAA) and DomainsV4 (A) under the node", k)
+		}
 	}
 	needsUpgrade, err := decryptConfigSecrets(&cfg)
 	if err != nil {

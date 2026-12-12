@@ -196,19 +196,31 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.cache.Set(host, ipv6, ipv4)
-		for _, domain := range node.Domains {
-			go s.updateAliyunDNS(account, domain, ipv6)
+		for _, domain := range node.DomainsV6 {
+			go s.updateAliyunDNS(account, domain, "AAAA", ipv6)
+		}
+		if len(node.DomainsV4) > 0 {
+			if publicIPv4(ipv4) {
+				for _, domain := range node.DomainsV4 {
+					go s.updateAliyunDNS(account, domain, "A", ipv4)
+				}
+			} else {
+				// The host is already cached; only this A-record update is
+				// skipped. A later report with a usable IPv4 triggers it.
+				log.Printf("Node %q requests A records but the detected IPv4 %q is not a usable public address; skipping A update", host, ipv4)
+			}
 		}
 	} else if int64(s.cache.Len()) < maxCount {
 		s.cache.Set(host, ipv6, ipv4)
 	}
 }
 
-// updateAliyunDNS updates the AAAA record for one configured domain entry.
+// updateAliyunDNS updates one DNS record for one configured domain entry:
+// recordType is "AAAA" (value = reported IPv6) or "A" (value = detected IPv4).
 // domain is a full hostname (e.g. "www.example.com") resolved against the
 // account's RootDomain.
-func (s *Server) updateAliyunDNS(account Account, domain, ipv6 string) {
-	log.Printf("Calling Aliyun API to update IPv6 for %s to %s\n", domain, ipv6)
+func (s *Server) updateAliyunDNS(account Account, domain, recordType, value string) {
+	log.Printf("Calling Aliyun API to update %s record for %s to %s\n", recordType, domain, value)
 
 	// Split into the Aliyun API's (domainName, RR) pair before creating the
 	// manager, so misconfigured entries fail fast without an SDK client.
@@ -224,7 +236,7 @@ func (s *Server) updateAliyunDNS(account Account, domain, ipv6 string) {
 		return
 	}
 
-	if err := manager.ManageSubDomain(domainName, rr, "AAAA", ipv6); err != nil {
+	if err := manager.ManageSubDomain(domainName, rr, recordType, value); err != nil {
 		log.Printf("Error: %v", err)
 	}
 }
@@ -263,6 +275,31 @@ func (s *Server) saveConfig() error {
 func hashPassword(password string) (string, error) {
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	return string(hash), err
+}
+
+// publicIPv4 reports whether ip is a usable public IPv4 address for DNS
+// registration: it must parse as IPv4 and must not be private (RFC 1918),
+// loopback, link-local, unspecified, multicast, or carrier-grade NAT
+// (RFC 6598 100.64.0.0/10). Registering any of those in public DNS would be
+// useless — they are not reachable from the Internet.
+func publicIPv4(ip string) bool {
+	parsed := net.ParseIP(ip)
+	if parsed == nil {
+		return false
+	}
+	ip4 := parsed.To4()
+	if ip4 == nil {
+		return false // IPv6 or invalid
+	}
+	if parsed.IsPrivate() || parsed.IsLoopback() || parsed.IsLinkLocalUnicast() ||
+		parsed.IsUnspecified() || parsed.IsMulticast() {
+		return false
+	}
+	// 100.64.0.0/10 — carrier-grade NAT, not publicly reachable
+	if ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127 {
+		return false
+	}
+	return true
 }
 
 // getClientIP extracts the client IP, honoring reverse-proxy headers.

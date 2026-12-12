@@ -14,7 +14,7 @@
 8. 只接受 utf-8 编码，参数 host 长度不超过 16,ipv6 不超过 39
 9. 缓存以 host 为键名，存入前检查 ip4 和 ip6 内容和缓存的是否不同，有变化才存入，如果变化的是 ipv6，调用阿里云修改域名解析
 10. 修改解析前从配置文件读取相应 host 的配置，没有则不更新
-11. 配置文件使用 toml，支持多个账号和多个域名：账号凭据在 `[accounts.<provider>.<name>]` 表中定义（目前 provider 为 `aliyun`，含 `RootDomain` 根域名），`[nodes.<host>]` 条目通过 `Account = "<provider>.<name>"`（如 `"aliyun.main"`）引用账号，`Domains` 直接写完整域名（如 `www.example.com`，与根域名相同表示根记录），详见 config.sample.toml
+11. 配置文件使用 toml，支持多个账号和多个域名：账号凭据在 `[accounts.<provider>.<name>]` 表中定义（目前 provider 为 `aliyun`，含 `RootDomain` 根域名），`[nodes.<host>]` 条目通过 `Account = "<provider>.<name>"`（如 `"aliyun.main"`）引用账号；`DomainsV6` 列出的域名更新 AAAA 记录（值 = 上报的 IPv6），`DomainsV4` 列出的域名更新 A 记录（值 = 服务端探测的客户端 IPv4，私网/环回等不可用地址自动跳过），域名写完整域名（如 `www.example.com`，与根域名相同表示根记录），详见 config.sample.toml
 12. 凭据（AccessKeyID/AccessKeySecret/Password）支持加密存储：配置中直接写明文即可，服务启动加载时自动加密为 `enc:<随机标记>|<密文>` 格式写回配置文件，运行时解密到内存使用；文件里不再出现明文凭据。加密使用程序内置密钥派生的 AES-256-GCM，只拿到配置文件（没有二进制）无法解密；密文损坏或二进制不匹配时启动失败并报错。管理员密码仍为 bcrypt 单向哈希，不参与加密
 
 ## 编译为 linux64 位名为 go_ddns
