@@ -21,7 +21,7 @@
 
 ## Docker
 
-- 多阶段构建：容器内编译，`docker build . --tag go-ddns` 前**无需**任何准备
+- 多阶段构建：容器内编译，**无需**任何准备；镜像 tag 为版本号（README 的构建命令用 sed 从 `version.go` 自动提取，同时打 `latest`），导出文件名带版本号
 - 配置**不再打包进镜像**（含 AccessKey）：运行时挂载 `-v ./config.toml:/app/config.toml`；不挂载时首次启动会在容器内生成默认空配置（容器删除后丢失）
 - `.dockerignore` 已排除 `.git`/`.idea`/`config.toml`/旧二进制
 

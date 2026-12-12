@@ -2,3 +2,6 @@
 /config.toml
 /go_ddns
 /main
+/go-ddns-*.img
+/go-ddns-*.img.zip
+*.exe

@@ -34,19 +34,23 @@ GOOS=linux GOARCH=amd64 go build -o go_ddns .
 
 ### 生成并导出镜象
 
+镜像 tag 使用版本号（自动从 `version.go` 提取，无需手动维护），同时打 `latest` 标签便于运行引用；导出文件名也带版本号，避免不同版本互相覆盖：
+
 ```
-sudo docker build . --tag go-ddns
-sudo docker save go-ddns >./go-ddns.img
-sudo zip ./go-ddns.img.zip ./go-ddns.img
-sudo rm ./go-ddns.img
+TAG=$(sed -n 's/^const version = "\(.*\)"/\1/p' version.go)
+sudo docker build . --tag go-ddns:$TAG --tag go-ddns:latest
+sudo docker save go-ddns:$TAG go-ddns:latest >./go-ddns-$TAG.img
+sudo zip ./go-ddns-$TAG.img.zip ./go-ddns-$TAG.img
+sudo rm ./go-ddns-$TAG.img
 ```
 
 ### 导入镜像
 
 ```
-unzip go-ddns.img.zip
-sudo docker load <go-ddns.img
-rm go-ddns.img*
+# 目录下只保留要导入的那一个 go-ddns-*.img.zip
+unzip go-ddns-*.img.zip
+sudo docker load < go-ddns-*.img
+rm go-ddns-*.img*
 ```
 
 ### 运行镜象
@@ -56,6 +60,8 @@ docker run --restart=always --name go-ddns -p 8080:8080 --log-opt max-size=1m -d
 # 映射用法示例
 docker run --restart=always --name go-ddns -p 8080:8080 -v ./config.toml:/app/config.toml --log-opt max-size=1m -d go-ddns
 ```
+
+默认使用 `latest` 标签；如需固定某个版本，把命令末尾的 `go-ddns` 换成 `go-ddns:<版本号>`（`docker images go-ddns` 查看现有标签）。
 
 ## windows 上报代码参考reportv6.cmd
 
