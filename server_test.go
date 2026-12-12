@@ -125,7 +125,7 @@ func TestNormalizeBasePath(t *testing.T) {
 // TestEmptyBasePathServesRoot is a regression test: an empty base_path used
 // to panic at route registration ("http: invalid pattern").
 func TestEmptyBasePathServesRoot(t *testing.T) {
-	srv, _ := newTestServer(t, Config{Aliyun: map[string]AliyunHost{}}, "")
+	srv, _ := newTestServer(t, Config{Nodes: map[string]Node{}}, "")
 
 	rec := httptest.NewRecorder()
 	newMux(srv).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
@@ -139,7 +139,7 @@ func TestEmptyBasePathServesRoot(t *testing.T) {
 }
 
 func TestBasePathRoutes(t *testing.T) {
-	srv, _ := newTestServer(t, Config{Aliyun: map[string]AliyunHost{}}, "ddns")
+	srv, _ := newTestServer(t, Config{Nodes: map[string]Node{}}, "ddns")
 	if srv.BasePath() != "/ddns/" {
 		t.Fatalf("BasePath() = %q, want /ddns/", srv.BasePath())
 	}
@@ -175,7 +175,7 @@ func TestBasePathRoutes(t *testing.T) {
 }
 
 func TestGetListFormActionRoot(t *testing.T) {
-	srv, _ := newTestServer(t, Config{Aliyun: map[string]AliyunHost{}}, "")
+	srv, _ := newTestServer(t, Config{Nodes: map[string]Node{}}, "")
 	rec := httptest.NewRecorder()
 	newMux(srv).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/list", nil))
 	if !strings.Contains(rec.Body.String(), `action="/list"`) {
@@ -215,7 +215,7 @@ func TestGetClientIP(t *testing.T) {
 }
 
 func TestHandlePostValidationSilent(t *testing.T) {
-	srv, _ := newTestServer(t, Config{Aliyun: map[string]AliyunHost{}, MaxCount: 10}, "")
+	srv, _ := newTestServer(t, Config{Nodes: map[string]Node{}, MaxCount: 10}, "")
 
 	// host too long (17 chars)
 	rec := postJSON(t, srv, `{"host":"aaaaaaaaaaaaaaaaa","ipv6":"2001:db8::1","p":""}`)
@@ -238,14 +238,16 @@ func TestHandlePostValidationSilent(t *testing.T) {
 	}
 }
 
-func TestHandlePostAliyunHostUpdatesDNS(t *testing.T) {
+func TestHandlePostNodeUpdatesDNS(t *testing.T) {
 	cfg := Config{
-		Accounts: map[string]Account{
-			"main": {AccessKeyID: "id", AccessKeySecret: "sec", Region: "cn-hangzhou", RootDomain: "example.com"},
+		Accounts: map[string]map[string]Account{
+			"aliyun": {
+				"main": {AccessKeyID: "id", AccessKeySecret: "sec", Region: "cn-hangzhou", RootDomain: "example.com"},
+			},
 		},
-		Aliyun: map[string]AliyunHost{
+		Nodes: map[string]Node{
 			"myhost": {
-				Account:  "main",
+				Account:  "aliyun.main",
 				Domains:  []string{"www.example.com", "api.example.com"},
 				Password: "secret123",
 			},
@@ -305,11 +307,13 @@ func TestHandlePostAliyunHostUpdatesDNS(t *testing.T) {
 
 func TestHandlePostSharedAccount(t *testing.T) {
 	cfg := Config{
-		Accounts: map[string]Account{
-			"main": {AccessKeyID: "AKID-main", AccessKeySecret: "SK-main", Region: "cn-hangzhou", RootDomain: "example.com"},
+		Accounts: map[string]map[string]Account{
+			"aliyun": {
+				"main": {AccessKeyID: "AKID-main", AccessKeySecret: "SK-main", Region: "cn-hangzhou", RootDomain: "example.com"},
+			},
 		},
-		Aliyun: map[string]AliyunHost{
-			"host1": {Account: "main", Domains: []string{"www.example.com"}, Password: "p"},
+		Nodes: map[string]Node{
+			"host1": {Account: "aliyun.main", Domains: []string{"www.example.com"}, Password: "p"},
 		},
 		MaxCount: 10,
 	}
@@ -331,11 +335,13 @@ func TestHandlePostSharedAccount(t *testing.T) {
 // account's RootDomain updates the root record (RR "@").
 func TestHandlePostRootRecord(t *testing.T) {
 	cfg := Config{
-		Accounts: map[string]Account{
-			"main": {AccessKeyID: "id", AccessKeySecret: "sec", Region: "cn-hangzhou", RootDomain: "example.com"},
+		Accounts: map[string]map[string]Account{
+			"aliyun": {
+				"main": {AccessKeyID: "id", AccessKeySecret: "sec", Region: "cn-hangzhou", RootDomain: "example.com"},
+			},
 		},
-		Aliyun: map[string]AliyunHost{
-			"host1": {Account: "main", Domains: []string{"example.com"}, Password: "p"},
+		Nodes: map[string]Node{
+			"host1": {Account: "aliyun.main", Domains: []string{"example.com"}, Password: "p"},
 		},
 		MaxCount: 10,
 	}
@@ -353,10 +359,12 @@ func TestHandlePostRootRecord(t *testing.T) {
 
 func TestHandlePostNoAccountReference(t *testing.T) {
 	cfg := Config{
-		Accounts: map[string]Account{
-			"main": {AccessKeyID: "id", AccessKeySecret: "sec", Region: "cn-hangzhou", RootDomain: "example.com"},
+		Accounts: map[string]map[string]Account{
+			"aliyun": {
+				"main": {AccessKeyID: "id", AccessKeySecret: "sec", Region: "cn-hangzhou", RootDomain: "example.com"},
+			},
 		},
-		Aliyun: map[string]AliyunHost{
+		Nodes: map[string]Node{
 			"host1": {Domains: []string{"www.example.com"}, Password: "p"}, // Account missing
 		},
 		MaxCount: 10,
@@ -373,8 +381,8 @@ func TestHandlePostNoAccountReference(t *testing.T) {
 
 func TestHandlePostMissingAccountReference(t *testing.T) {
 	cfg := Config{
-		Accounts: map[string]Account{},
-		Aliyun: map[string]AliyunHost{
+		Accounts: map[string]map[string]Account{},
+		Nodes: map[string]Node{
 			"host1": {Account: "ghost", Domains: []string{"www.example.com"}, Password: "p"},
 		},
 		MaxCount: 10,
@@ -389,13 +397,39 @@ func TestHandlePostMissingAccountReference(t *testing.T) {
 	}
 }
 
+// TestHandlePostUnsupportedProvider verifies that a node referencing a
+// non-aliyun provider is rejected (logged, not cached, no DNS call).
+func TestHandlePostUnsupportedProvider(t *testing.T) {
+	cfg := Config{
+		Accounts: map[string]map[string]Account{
+			"dnspod": {
+				"main": {AccessKeyID: "id", AccessKeySecret: "sec", Region: "cn-hangzhou", RootDomain: "example.com"},
+			},
+		},
+		Nodes: map[string]Node{
+			"host1": {Account: "dnspod.main", Domains: []string{"www.example.com"}, Password: "p"},
+		},
+		MaxCount: 10,
+	}
+	srv, fm := newTestServer(t, cfg, "")
+
+	postJSON(t, srv, `{"host":"host1","ipv6":"2001:db8::1","p":"p"}`)
+	waitNoCalls(t, fm, 0)
+
+	if _, ok := srv.cache.Get("host1"); ok {
+		t.Error("expected host not to be cached with an unsupported provider")
+	}
+}
+
 func TestHandlePostDomainOutsideRootDomain(t *testing.T) {
 	cfg := Config{
-		Accounts: map[string]Account{
-			"main": {AccessKeyID: "id", AccessKeySecret: "sec", Region: "cn-hangzhou", RootDomain: "example.com"},
+		Accounts: map[string]map[string]Account{
+			"aliyun": {
+				"main": {AccessKeyID: "id", AccessKeySecret: "sec", Region: "cn-hangzhou", RootDomain: "example.com"},
+			},
 		},
-		Aliyun: map[string]AliyunHost{
-			"myhost": {Account: "main", Domains: []string{"www.other.com"}, Password: "p"},
+		Nodes: map[string]Node{
+			"myhost": {Account: "aliyun.main", Domains: []string{"www.other.com"}, Password: "p"},
 		},
 		MaxCount: 10,
 	}
@@ -410,7 +444,7 @@ func TestHandlePostDomainOutsideRootDomain(t *testing.T) {
 }
 
 func TestHandlePostUnknownHostRespectsMaxCount(t *testing.T) {
-	srv, _ := newTestServer(t, Config{Aliyun: map[string]AliyunHost{}, MaxCount: 2}, "")
+	srv, _ := newTestServer(t, Config{Nodes: map[string]Node{}, MaxCount: 2}, "")
 
 	postJSON(t, srv, `{"host":"a1","ipv6":"2001:db8::1","p":""}`)
 	postJSON(t, srv, `{"host":"b2","ipv6":"2001:db8::2","p":""}`)
@@ -425,7 +459,7 @@ func TestHandlePostUnknownHostRespectsMaxCount(t *testing.T) {
 }
 
 func TestHandlePostFormEncoded(t *testing.T) {
-	srv, _ := newTestServer(t, Config{Aliyun: map[string]AliyunHost{}, MaxCount: 10}, "")
+	srv, _ := newTestServer(t, Config{Nodes: map[string]Node{}, MaxCount: 10}, "")
 
 	postForm(t, srv, srv.BasePath(), url.Values{"host": {"formhost"}, "ipv6": {"2001:db8::5"}, "p": {""}})
 
@@ -439,7 +473,7 @@ func TestHandlePostFormEncoded(t *testing.T) {
 }
 
 func TestCheckPasswordInitAndVerify(t *testing.T) {
-	srv, _ := newTestServer(t, Config{Aliyun: map[string]AliyunHost{}}, "")
+	srv, _ := newTestServer(t, Config{Nodes: map[string]Node{}}, "")
 
 	if !srv.checkPassword("admin123") {
 		t.Fatal("first call should initialize the password and succeed")
@@ -464,7 +498,7 @@ func TestCheckPasswordInitAndVerify(t *testing.T) {
 }
 
 func TestHandleListPost(t *testing.T) {
-	srv, _ := newTestServer(t, Config{Aliyun: map[string]AliyunHost{}}, "/ddns/")
+	srv, _ := newTestServer(t, Config{Nodes: map[string]Node{}}, "/ddns/")
 	mux := newMux(srv)
 
 	// first POST /list initializes the password and shows an empty table

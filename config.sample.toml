@@ -7,7 +7,7 @@ password = ""
 # 环境变量 BASE_PATH 非空时会覆盖此项
 base_path = ""
 
-# 不在 [aliyun] 中配置的 host 的缓存条数上限；[aliyun] 中的 host 不受此限制
+# 不在 [nodes] 中配置的 host 的缓存条数上限；[nodes] 中的 host 不受此限制
 max_count = 99
 
 # 凭据加密说明：AccessKeyID/AccessKeySecret/Password 可以直接写明文，
@@ -16,9 +16,10 @@ max_count = 99
 # 密文由程序内置密钥派生，只拿到配置文件（没有二进制）无法解密。
 # 已解不开的密文（文件损坏/二进制不匹配）会导致启动失败并给出明确错误。
 
-# 共享阿里云账号定义：一个账号可被多个 host 引用，凭据只填一次
+# 共享账号定义：按 DNS 服务商分层，[accounts.<provider>.<name>]。
+# 目前只实现了阿里云（provider = aliyun），一个账号可被多个节点引用，凭据只填一次
 [accounts]
-  [accounts.main]
+  [accounts.aliyun.main]
     # 明文凭据：首次启动自动升级加密；也可直接粘贴 enc: 开头的密文
     AccessKeyID = "你的AccessKeyID"
     AccessKeySecret = "你的AccessKeySecret"
@@ -26,11 +27,13 @@ max_count = 99
     # 根域名：Domains 中的条目必须是该域名或其子域名
     RootDomain = "example.com"
 
-# host 配置：map 的 key 是客户端上报的 host（POST / 的 host 字段）
-[aliyun]
-  [aliyun.mac2015]
-    # 必填：引用上面 [accounts] 中定义的账号名；缺失或账号不存在时记日志并跳过更新
-    Account = "main"
+# 节点配置：map 的 key 是客户端上报的 host（POST / 的 host 字段）
+[nodes]
+  [nodes.mac2015]
+    # 必填：引用上面 [accounts] 中的账号，格式为 "<provider>.<账号名>"
+    # （如 "aliyun.main"，按第一个点号拆分）；缺失、账号不存在或服务商
+    # 暂不支持时记日志并跳过更新
+    Account = "aliyun.main"
     # 完整域名写法：子域名如 www.example.com；写成根域名本身（example.com）表示更新根记录（RR=@）
     # 可配多条，每条都会更新；大小写不敏感
     Domains = ["www.example.com", "nas.example.com"]

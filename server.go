@@ -169,29 +169,34 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.mu.Lock()
-	aliyunHost, found := s.cfg.Aliyun[host]
+	node, found := s.cfg.Nodes[host]
 	maxCount := s.cfg.MaxCount
 	s.mu.Unlock()
 
 	if found {
-		if subtle.ConstantTimeCompare([]byte(aliyunHost.Password), []byte(pass)) != 1 {
+		if subtle.ConstantTimeCompare([]byte(node.Password), []byte(pass)) != 1 {
 			return
 		}
-		if aliyunHost.Account == "" {
+		if node.Account == "" {
 			// Not cached on purpose: after the config is fixed, the next
 			// report must still trigger the DNS update.
-			log.Printf("Host %q has no Account reference in [aliyun.%s]", host, host)
+			log.Printf("Node %q has no Account reference in [nodes.%s]", host, host)
 			return
 		}
-		account, accountOK := s.cfg.Accounts[aliyunHost.Account]
+		account, provider, accountOK := s.cfg.resolveAccount(node.Account)
 		if !accountOK {
 			// Not cached on purpose: after the account reference is fixed,
 			// the next report must still trigger the DNS update.
-			log.Printf("Aliyun account %q referenced by host %q not found in [accounts]", aliyunHost.Account, host)
+			log.Printf("Account %q referenced by node %q not found in [accounts] (expected \"provider.name\", e.g. \"aliyun.main\")", node.Account, host)
+			return
+		}
+		if provider != aliyunProvider {
+			// Not cached on purpose, same reason as above.
+			log.Printf("Unsupported DNS provider %q referenced by node %q (only %q is supported)", provider, host, aliyunProvider)
 			return
 		}
 		s.cache.Set(host, ipv6, ipv4)
-		for _, domain := range aliyunHost.Domains {
+		for _, domain := range node.Domains {
 			go s.updateAliyunDNS(account, domain, ipv6)
 		}
 	} else if int64(s.cache.Len()) < maxCount {

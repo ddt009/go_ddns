@@ -9,9 +9,9 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// Account holds Aliyun account credentials that can be shared between hosts.
-// AccessKeyID/AccessKeySecret are stored encrypted in the config file and
-// decrypted to plaintext at load time (see secret.go).
+// Account holds DNS provider account credentials that can be shared between
+// nodes. AccessKeyID/AccessKeySecret are stored encrypted in the config file
+// and decrypted to plaintext at load time (see secret.go).
 type Account struct {
 	AccessKeyID     string `toml:"AccessKeyID"`
 	AccessKeySecret string `toml:"AccessKeySecret"`
@@ -21,9 +21,11 @@ type Account struct {
 	RootDomain string `toml:"RootDomain"`
 }
 
-// AliyunHost structure for per-host Aliyun DNS configuration.
-type AliyunHost struct {
-	// Account references a name in Config.Accounts (required).
+// Node structure for per-node DNS configuration: one entry per client that
+// reports its IPv6 address (the POST "host" field is the node key).
+type Node struct {
+	// Account references an account in Config.Accounts using a dotted
+	// "provider.name" path (e.g. "aliyun.main"); required.
 	Account string `toml:"Account"`
 	// Domains lists full hostnames to update, e.g. "www.example.com".
 	// An entry equal to the account's RootDomain updates the root record (@).
@@ -33,6 +35,10 @@ type AliyunHost struct {
 	// plaintext at load time (see secret.go).
 	Password string `toml:"Password"`
 }
+
+// aliyunProvider is the only DNS provider currently implemented. Node
+// Account references with any other provider are rejected at report time.
+const aliyunProvider = "aliyun"
 
 // splitDomainEntry splits a Domains entry (a full hostname) into the Aliyun
 // API's (domainName, RR) pair. The entry must equal rootDomain (yielding the
@@ -57,11 +63,30 @@ func splitDomainEntry(entry, rootDomain string) (domainName, rr string, ok bool)
 
 // Config structure for configuration file
 type Config struct {
-	Password string                `toml:"password" json:"password,omitempty"`
-	Accounts map[string]Account    `toml:"accounts" json:"accounts,omitempty"`
-	Aliyun   map[string]AliyunHost `toml:"aliyun" json:"aliyun,omitempty"`
-	BasePath string                `toml:"base_path" json:"base_path,omitempty"`
-	MaxCount int64                 `toml:"max_count" json:"max_count,omitempty"`
+	Password string `toml:"password" json:"password,omitempty"`
+	// Accounts maps DNS provider (e.g. "aliyun") to account name to
+	// credentials: [accounts.<provider>.<name>].
+	Accounts map[string]map[string]Account `toml:"accounts" json:"accounts,omitempty"`
+	// Nodes maps the node key (the POST "host" field) to its DNS
+	// configuration: [nodes.<host>].
+	Nodes    map[string]Node `toml:"nodes" json:"nodes,omitempty"`
+	BasePath string          `toml:"base_path" json:"base_path,omitempty"`
+	MaxCount int64           `toml:"max_count" json:"max_count,omitempty"`
+}
+
+// resolveAccount resolves a dotted account reference ("provider.name", e.g.
+// "aliyun.main") against Config.Accounts. The provider part is returned as
+// well so the caller can check it against the supported providers. ok is
+// false when the reference is malformed (missing or empty provider/name) or
+// the account does not exist.
+func (c Config) resolveAccount(ref string) (acc Account, provider string, ok bool) {
+	sep := strings.IndexByte(ref, '.')
+	if sep <= 0 || sep == len(ref)-1 {
+		return Account{}, "", false
+	}
+	provider, name := ref[:sep], ref[sep+1:]
+	acc, ok = c.Accounts[provider][name]
+	return acc, provider, ok
 }
 
 // defaultConfigFile is the config path, relative to the working directory.
@@ -80,7 +105,10 @@ func loadConfig(path string) (Config, error) {
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		log.Printf("Configuration file does not exist, creating a new one: %s\n", path)
-		cfg := Config{Aliyun: make(map[string]AliyunHost)}
+		cfg := Config{
+			Accounts: make(map[string]map[string]Account),
+			Nodes:    make(map[string]Node),
+		}
 		return cfg, saveConfig(path, cfg)
 	}
 	if err != nil {
@@ -123,25 +151,28 @@ func saveConfig(path string, cfg Config) error {
 // plaintext in place. It returns true if any non-empty plaintext credential
 // was found, meaning the config file should be rewritten with ciphertext.
 func decryptConfigSecrets(cfg *Config) (needsUpgrade bool, err error) {
-	for name, acc := range cfg.Accounts {
-		upID, err := resolveSecretField(&acc.AccessKeyID)
-		if err != nil {
-			return false, fmt.Errorf("account %q AccessKeyID: %w", name, err)
+	for provider, accounts := range cfg.Accounts {
+		for name, acc := range accounts {
+			upID, err := resolveSecretField(&acc.AccessKeyID)
+			if err != nil {
+				return false, fmt.Errorf("account %s.%s AccessKeyID: %w", provider, name, err)
+			}
+			upSecret, err := resolveSecretField(&acc.AccessKeySecret)
+			if err != nil {
+				return false, fmt.Errorf("account %s.%s AccessKeySecret: %w", provider, name, err)
+			}
+			needsUpgrade = needsUpgrade || upID || upSecret
+			accounts[name] = acc
 		}
-		upSecret, err := resolveSecretField(&acc.AccessKeySecret)
-		if err != nil {
-			return false, fmt.Errorf("account %q AccessKeySecret: %w", name, err)
-		}
-		needsUpgrade = needsUpgrade || upID || upSecret
-		cfg.Accounts[name] = acc
+		cfg.Accounts[provider] = accounts
 	}
-	for host, h := range cfg.Aliyun {
-		up, err := resolveSecretField(&h.Password)
+	for node, n := range cfg.Nodes {
+		up, err := resolveSecretField(&n.Password)
 		if err != nil {
-			return false, fmt.Errorf("host %q Password: %w", host, err)
+			return false, fmt.Errorf("node %q Password: %w", node, err)
 		}
 		needsUpgrade = needsUpgrade || up
-		cfg.Aliyun[host] = h
+		cfg.Nodes[node] = n
 	}
 	return needsUpgrade, nil
 }
@@ -173,36 +204,39 @@ func resolveSecretField(field *string) (needsUpgrade bool, err error) {
 func encryptConfigSecrets(cfg Config) (Config, error) {
 	out := cfg
 	if cfg.Accounts != nil {
-		out.Accounts = make(map[string]Account, len(cfg.Accounts))
-		for name, acc := range cfg.Accounts {
-			if acc.AccessKeyID != "" {
-				enc, err := encryptSecret(acc.AccessKeyID)
-				if err != nil {
-					return Config{}, fmt.Errorf("account %q AccessKeyID: %w", name, err)
+		out.Accounts = make(map[string]map[string]Account, len(cfg.Accounts))
+		for provider, accounts := range cfg.Accounts {
+			out.Accounts[provider] = make(map[string]Account, len(accounts))
+			for name, acc := range accounts {
+				if acc.AccessKeyID != "" {
+					enc, err := encryptSecret(acc.AccessKeyID)
+					if err != nil {
+						return Config{}, fmt.Errorf("account %s.%s AccessKeyID: %w", provider, name, err)
+					}
+					acc.AccessKeyID = enc
 				}
-				acc.AccessKeyID = enc
-			}
-			if acc.AccessKeySecret != "" {
-				enc, err := encryptSecret(acc.AccessKeySecret)
-				if err != nil {
-					return Config{}, fmt.Errorf("account %q AccessKeySecret: %w", name, err)
+				if acc.AccessKeySecret != "" {
+					enc, err := encryptSecret(acc.AccessKeySecret)
+					if err != nil {
+						return Config{}, fmt.Errorf("account %s.%s AccessKeySecret: %w", provider, name, err)
+					}
+					acc.AccessKeySecret = enc
 				}
-				acc.AccessKeySecret = enc
+				out.Accounts[provider][name] = acc
 			}
-			out.Accounts[name] = acc
 		}
 	}
-	if cfg.Aliyun != nil {
-		out.Aliyun = make(map[string]AliyunHost, len(cfg.Aliyun))
-		for host, h := range cfg.Aliyun {
-			if h.Password != "" {
-				enc, err := encryptSecret(h.Password)
+	if cfg.Nodes != nil {
+		out.Nodes = make(map[string]Node, len(cfg.Nodes))
+		for node, n := range cfg.Nodes {
+			if n.Password != "" {
+				enc, err := encryptSecret(n.Password)
 				if err != nil {
-					return Config{}, fmt.Errorf("host %q Password: %w", host, err)
+					return Config{}, fmt.Errorf("node %q Password: %w", node, err)
 				}
-				h.Password = enc
+				n.Password = enc
 			}
-			out.Aliyun[host] = h
+			out.Nodes[node] = n
 		}
 	}
 	return out, nil

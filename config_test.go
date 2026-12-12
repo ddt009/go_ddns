@@ -14,8 +14,8 @@ func TestLoadConfigMissingFileCreatesDefault(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadConfig() error = %v", err)
 	}
-	if cfg.Aliyun == nil {
-		t.Error("expected initialized Aliyun map")
+	if cfg.Nodes == nil {
+		t.Error("expected initialized Nodes map")
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Errorf("expected config file to be created: %v", err)
@@ -26,18 +26,20 @@ func TestConfigSaveLoadRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	in := Config{
 		Password: "$2a$10$somehash",
-		Accounts: map[string]Account{
-			"main":  {AccessKeyID: "AKID-main", AccessKeySecret: "SK-main", Region: "cn-hangzhou", RootDomain: "example.com"},
-			"other": {AccessKeyID: "AKID-other", AccessKeySecret: "SK-other", Region: "cn-beijing", RootDomain: "example.org"},
+		Accounts: map[string]map[string]Account{
+			"aliyun": {
+				"main":  {AccessKeyID: "AKID-main", AccessKeySecret: "SK-main", Region: "cn-hangzhou", RootDomain: "example.com"},
+				"other": {AccessKeyID: "AKID-other", AccessKeySecret: "SK-other", Region: "cn-beijing", RootDomain: "example.org"},
+			},
 		},
-		Aliyun: map[string]AliyunHost{
+		Nodes: map[string]Node{
 			"host1": {
-				Account:  "main",
+				Account:  "aliyun.main",
 				Domains:  []string{"www.example.com"},
 				Password: "p",
 			},
 			"host2": {
-				Account:  "other",
+				Account:  "aliyun.other",
 				Domains:  []string{"nas.example.org", "example.org"},
 				Password: "p2",
 			},
@@ -63,29 +65,29 @@ func TestConfigSaveLoadRoundTrip(t *testing.T) {
 	if out.MaxCount != in.MaxCount {
 		t.Errorf("MaxCount = %d, want %d", out.MaxCount, in.MaxCount)
 	}
-	acc, ok := out.Accounts["main"]
+	acc, ok := out.Accounts["aliyun"]["main"]
 	if !ok {
-		t.Fatal("expected account main")
+		t.Fatal("expected account aliyun.main")
 	}
 	if acc != (Account{AccessKeyID: "AKID-main", AccessKeySecret: "SK-main", Region: "cn-hangzhou", RootDomain: "example.com"}) {
 		t.Errorf("unexpected Account: %+v", acc)
 	}
-	h, ok := out.Aliyun["host1"]
+	h, ok := out.Nodes["host1"]
 	if !ok {
-		t.Fatal("expected aliyun host host1")
+		t.Fatal("expected node host1")
 	}
-	if h.Account != "main" || h.Password != "p" {
-		t.Errorf("unexpected AliyunHost: %+v", h)
+	if h.Account != "aliyun.main" || h.Password != "p" {
+		t.Errorf("unexpected Node: %+v", h)
 	}
 	if len(h.Domains) != 1 || h.Domains[0] != "www.example.com" {
 		t.Errorf("unexpected Domains: %v", h.Domains)
 	}
-	h2, ok := out.Aliyun["host2"]
+	h2, ok := out.Nodes["host2"]
 	if !ok {
-		t.Fatal("expected aliyun host host2")
+		t.Fatal("expected node host2")
 	}
-	if h2.Account != "other" || h2.Password != "p2" {
-		t.Errorf("unexpected AliyunHost: %+v", h2)
+	if h2.Account != "aliyun.other" || h2.Password != "p2" {
+		t.Errorf("unexpected Node: %+v", h2)
 	}
 	if len(h2.Domains) != 2 || h2.Domains[0] != "nas.example.org" || h2.Domains[1] != "example.org" {
 		t.Errorf("unexpected Domains: %v", h2.Domains)
@@ -135,21 +137,21 @@ func TestLoadConfigInvalidToml(t *testing.T) {
 	}
 }
 
-// plaintextConfig 构造带明文凭据的配置内容（模拟用户手写的旧配置）。
+// plaintextConfig 构造带明文凭据的配置内容（模拟用户手写的配置）。
 const plaintextConfig = `password = ""
 base_path = ""
 max_count = 99
 
 [accounts]
-  [accounts.main]
+  [accounts.aliyun.main]
     AccessKeyID = "AKID-plain"
     AccessKeySecret = "SK-plain"
     Region = "cn-hangzhou"
     RootDomain = "example.com"
 
-[aliyun]
-  [aliyun.host1]
-    Account = "main"
+[nodes]
+  [nodes.host1]
+    Account = "aliyun.main"
     Domains = ["www.example.com"]
     Password = "node-pass"
 `
@@ -165,11 +167,11 @@ func TestLoadConfigUpgradesPlaintextSecrets(t *testing.T) {
 		t.Fatalf("loadConfig() error = %v", err)
 	}
 	// 内存中必须是明文
-	if cfg.Accounts["main"].AccessKeyID != "AKID-plain" || cfg.Accounts["main"].AccessKeySecret != "SK-plain" {
-		t.Errorf("expected plaintext credentials in memory, got %+v", cfg.Accounts["main"])
+	if cfg.Accounts["aliyun"]["main"].AccessKeyID != "AKID-plain" || cfg.Accounts["aliyun"]["main"].AccessKeySecret != "SK-plain" {
+		t.Errorf("expected plaintext credentials in memory, got %+v", cfg.Accounts["aliyun"]["main"])
 	}
-	if cfg.Aliyun["host1"].Password != "node-pass" {
-		t.Errorf("expected plaintext host password in memory, got %q", cfg.Aliyun["host1"].Password)
+	if cfg.Nodes["host1"].Password != "node-pass" {
+		t.Errorf("expected plaintext node password in memory, got %q", cfg.Nodes["host1"].Password)
 	}
 
 	// 文件必须已重写为密文，且不含任何明文凭据
@@ -193,8 +195,8 @@ func TestLoadConfigUpgradesPlaintextSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second loadConfig() error = %v", err)
 	}
-	if cfg2.Accounts["main"].AccessKeyID != "AKID-plain" {
-		t.Errorf("second load: AccessKeyID = %q", cfg2.Accounts["main"].AccessKeyID)
+	if cfg2.Accounts["aliyun"]["main"].AccessKeyID != "AKID-plain" {
+		t.Errorf("second load: AccessKeyID = %q", cfg2.Accounts["aliyun"]["main"].AccessKeyID)
 	}
 	after, err := os.ReadFile(path)
 	if err != nil {
@@ -209,11 +211,13 @@ func TestSaveConfigEncryptsCredentials(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	in := Config{
 		Password: "$2a$10$bcryptadminhash", // 顶层 bcrypt 密码不加密
-		Accounts: map[string]Account{
-			"main": {AccessKeyID: "AKID-x", AccessKeySecret: "SK-x", Region: "cn-hangzhou", RootDomain: "example.com"},
+		Accounts: map[string]map[string]Account{
+			"aliyun": {
+				"main": {AccessKeyID: "AKID-x", AccessKeySecret: "SK-x", Region: "cn-hangzhou", RootDomain: "example.com"},
+			},
 		},
-		Aliyun: map[string]AliyunHost{
-			"host1": {Account: "main", Domains: []string{"www.example.com"}, Password: "p"},
+		Nodes: map[string]Node{
+			"host1": {Account: "aliyun.main", Domains: []string{"www.example.com"}, Password: "p"},
 		},
 		BasePath: "/ddns/",
 		MaxCount: 99,
@@ -237,8 +241,56 @@ func TestSaveConfigEncryptsCredentials(t *testing.T) {
 		t.Errorf("bcrypt admin password was altered:\n%s", raw)
 	}
 	// 传入的 cfg 不应被修改（saveConfig 内部用副本加密）
-	if in.Accounts["main"].AccessKeyID != "AKID-x" || in.Aliyun["host1"].Password != "p" {
+	if in.Accounts["aliyun"]["main"].AccessKeyID != "AKID-x" || in.Nodes["host1"].Password != "p" {
 		t.Error("saveConfig modified the caller's Config")
+	}
+}
+
+// TestResolveAccount 覆盖点号路径引用解析的各种情形。
+func TestResolveAccount(t *testing.T) {
+	cfg := Config{
+		Accounts: map[string]map[string]Account{
+			"aliyun": {
+				"main": {AccessKeyID: "id", AccessKeySecret: "sec", Region: "cn-hangzhou", RootDomain: "example.com"},
+			},
+		},
+	}
+	cases := []struct {
+		name     string
+		ref      string
+		wantAcc  Account
+		wantProv string
+		wantOK   bool
+	}{
+		{
+			name: "valid reference", ref: "aliyun.main",
+			wantAcc:  Account{AccessKeyID: "id", AccessKeySecret: "sec", Region: "cn-hangzhou", RootDomain: "example.com"},
+			wantProv: "aliyun", wantOK: true,
+		},
+		{name: "unknown provider", ref: "dnspod.main", wantOK: false},
+		{name: "unknown account name", ref: "aliyun.ghost", wantOK: false},
+		{name: "missing provider", ref: "main", wantOK: false},
+		{name: "missing name", ref: "aliyun.", wantOK: false},
+		{name: "leading dot", ref: ".main", wantOK: false},
+		{name: "empty reference", ref: "", wantOK: false},
+		{name: "dots in account name split at first dot", ref: "aliyun.a.b", wantOK: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			acc, provider, ok := cfg.resolveAccount(tc.ref)
+			if ok != tc.wantOK {
+				t.Fatalf("ok = %v, want %v", ok, tc.wantOK)
+			}
+			if !tc.wantOK {
+				return
+			}
+			if provider != tc.wantProv {
+				t.Errorf("provider = %q, want %q", provider, tc.wantProv)
+			}
+			if acc != tc.wantAcc {
+				t.Errorf("acc = %+v, want %+v", acc, tc.wantAcc)
+			}
+		})
 	}
 }
 
